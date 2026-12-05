@@ -11,6 +11,7 @@
   <summary>Send and receive files via Bluetooth</summary>
   <description>
     <p>Manages Bluetooth settings and provides Bluetooth transfer features.</p>
+    <p>Based on upstream work by elementary, Inc.</p>
   </description>
 
   <content_rating type="oars-1.1" />
@@ -19,17 +20,14 @@
     <binary>io.elementary.bluetooth</binary>
   </provides>
 
-  <url type="bugtracker">https://github.com/elementary/bluetooth-daemon/issues</url>
-  <url type="donation">https://elementary.io/get-involved#funding</url>
-  <url type="help">https://github.com/elementary/bluetooth-daemon/discussions</url>
-  <url type="homepage">https://elementary.io</url>
-  <url type="translate">https://l10n.elementary.io/projects/desktop</url>
+  <url type="bugtracker">https://github.com/oculus-desktop/os-image/issues</url>
+  <url type="help">https://oculusdesktop.com/help</url>
+  <url type="homepage">https://oculusdesktop.com/</url>
 
-  <developer id="org.elementaryos">
-    <name>elementary, Inc.</name>
+  <developer id="com.oculusdesktop">
+    <name>Oculus Desktop Project</name>
   </developer>
-  <project_group>elementary</project_group>
-  <update_contact>contact_at_elementary.io</update_contact>
+  <project_group>Oculus Desktop</project_group>
 
   <releases>
     <release version="1.1.0" date="2025-06-17" urgency="medium">
@@ -40,9 +38,9 @@
         </ul>
       </description>
       <issues>
-        <issue url="https://github.com/elementary/bluetooth-daemon/issues/39">Command line option --send=FILE does nothing</issue>
-        <issue url="https://github.com/elementary/bluetooth-daemon/issues/40">Bluetooth daemon crashes when trying to send files from the commandline or contract</issue>
-        <issue url="https://github.com/elementary/wingpanel-indicator-bluetooth/issues/61">Use rfkill to enable bluetooth</issue>
+        <issue>Command line option --send=FILE does nothing</issue>
+        <issue>Bluetooth daemon crashes when trying to send files from the commandline or contract</issue>
+        <issue>Use rfkill to enable bluetooth</issue>
       </issues>
     </release>
 
