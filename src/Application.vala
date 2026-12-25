@@ -354,9 +354,4 @@ public class BluetoothApp : Gtk.Application {
         }
         return size == size_file && input_file.query_exists ();
     }
-
-    public static int main (string[] args) {
-        var app = new BluetoothApp ();
-        return app.run (args);
-    }
 }

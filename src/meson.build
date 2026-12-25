@@ -1,6 +1,7 @@
 executable(
     meson.project_name(),
     'Application.vala',
+    'Main.vala',
     'Services' / 'Adapter.vala',
     'Services' / 'Device.vala',
     'Services' / 'Manager.vala',

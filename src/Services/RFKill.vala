@@ -62,7 +62,8 @@ public class RFKillManager : Object {
     }
 
     public void open () {
-        fd = Posix.open ("/dev/rfkill", Posix.O_RDWR);
+        // Overridden by the tests, which must not switch the computer's radios
+        fd = Posix.open (Environment.get_variable ("BLUETOOTH_DAEMON_RFKILL") ?? "/dev/rfkill", Posix.O_RDWR);
         Posix.fcntl (fd, Posix.F_SETFL, Posix.O_NONBLOCK);
 
         /* Read initial state */
