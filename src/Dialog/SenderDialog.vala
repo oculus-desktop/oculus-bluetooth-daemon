@@ -256,8 +256,9 @@ public class SenderDialog : Granite.Dialog {
             });
             bt_retry.present ();
 
-            progress_label.label = e.message.split ("org.bluez.obex.Error.Failed:")[1];
             GLib.warning (e.message);
+            DBusError.strip_remote_error (e);
+            progress_label.label = e.message;
         }
     }
 

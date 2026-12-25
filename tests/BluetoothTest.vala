@@ -5,6 +5,7 @@ private Fakes fakes;
 private BluetoothApp app;
 private Gtk.Application windows;
 private Bluetooth.ObjectManager manager;
+private Bluetooth.ObjectManager early_manager;
 private Settings settings;
 private string home;
 private string rfkill_path;
@@ -317,6 +318,36 @@ private void a_declined_send_offers_a_retry () {
     dialog.destroy ();
 }
 
+// An error that is not one of obexd's own is shown as it is
+private void a_refused_session_says_why () {
+    var files = new Gee.ArrayList<File> ();
+    files.add (File.new_for_path (Path.build_filename (home, "one.txt")));
+    fakes.run (() => fakes.client.refuse = true);
+    var dialog = new SenderDialog (windows);
+    Test.expect_message (null, LogLevelFlags.LEVEL_WARNING, "*Not allowed*");
+    dialog.add_files (files, manager.get_device ("AA:00:00:00:00:01"));
+    wait_for (() => message () != null);
+    wait_for (() => label_contains (dialog, "Not allowed"));
+    Test.assert_expected_messages ();
+    assert_false (label_contains (dialog, "GDBus.Error"));
+    message ().response (Gtk.ResponseType.CANCEL);
+    fakes.run (() => fakes.client.refuse = false);
+}
+
+// A radio can change before BlueZ has been read. A FIFO stands in for /dev/rfkill, to send the event then.
+private void a_radio_change_before_bluez_is_read_is_left_alone () {
+    var fifo = Path.build_filename (home, "rfkill-fifo");
+    assert_cmpint (Posix.mkfifo (fifo, 0600), EQ, 0);
+    Environment.set_variable ("BLUETOOTH_DAEMON_RFKILL", fifo, true);
+    early_manager = new Bluetooth.ObjectManager ();
+    Environment.set_variable ("BLUETOOTH_DAEMON_RFKILL", rfkill_path, true);
+
+    var fd = Posix.open (fifo, Posix.O_WRONLY);
+    assert_cmpint ((int) Posix.write (fd, RFKILL_EVENTS, 8), EQ, 8);
+    wait_for (() => early_manager.ready);
+    Posix.close (fd);
+}
+
 private void losing_the_adapter_is_noticed () {
     fakes.run (() => fakes.bluez.remove_adapter ());
     wait_for (() => !manager.has_adapter);
@@ -438,10 +469,13 @@ public static int main (string[] args) {
     Test.add_func ("/receive/reject", rejecting_cancels_the_transfer);
     Test.add_func ("/send/queue", sends_each_file_in_turn);
     Test.add_func ("/send/retry", a_declined_send_offers_a_retry);
+    Test.add_func ("/send/refused", a_refused_session_says_why);
     Test.add_func ("/later/adapter-gone", losing_the_adapter_is_noticed);
     // Last: it runs the whole program, which takes over as the default application. GTest runs a suite together, so
     // these two have suites of their own to stay at the end.
     Test.add_func ("/app/background", the_app_offers_the_contract_and_receives);
+    // Makes a manager of its own, which the app test must not have to share the settings with
+    Test.add_func ("/starting/radio-change", a_radio_change_before_bluez_is_read_is_left_alone);
     var result = Test.run ();
     test_bus.stop ();
     return result;

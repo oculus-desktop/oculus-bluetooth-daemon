@@ -260,6 +260,11 @@ public class Bluetooth.ObjectManager : Object {
     }
 
     private void check_global_state () {
+        // Radios can change before BlueZ has been read
+        if (object_manager == null) {
+            return;
+        }
+
         var active = false;
         var adapters = get_adapters ();
         foreach (var adapter in adapters) {
@@ -280,7 +285,7 @@ public class Bluetooth.ObjectManager : Object {
 
     private async void set_global_state () {
         var state = settings.get_boolean ("enabled");
-        if (is_powered == state) {
+        if (object_manager == null || is_powered == state) {
             return;
         }
 

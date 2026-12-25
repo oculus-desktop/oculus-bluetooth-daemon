@@ -225,8 +225,13 @@ public class FakeClient : Object {
     public string destination = "";
     [DBus (visible = false)]
     public string removed = "";
+    [DBus (visible = false)]
+    public bool refuse = false;
 
     public ObjectPath create_session (string destination, HashTable<string, Variant> args) throws Error {
+        if (refuse) {
+            throw new DBusError.ACCESS_DENIED ("Not allowed");
+        }
         this.destination = destination;
         return new ObjectPath ("/org/bluez/obex/session0");
     }
