@@ -268,6 +268,15 @@ public class FakeAccounts : Object {
     }
 }
 
+// Granite reads the look from the desktop portal, and warns when there is none
+[DBus (name = "org.freedesktop.portal.Settings")]
+public class FakePortal : Object {
+    public Variant read (string namespace, string key) throws Error {
+        var value = key == "accent-color" ? new Variant ("(ddd)", -1.0, -1.0, -1.0) : new Variant.uint32 (0);
+        return new Variant.variant (value);
+    }
+}
+
 public class Fakes : Object {
     public FakeBluez bluez;
     public FakeAgentManager agents;
@@ -310,6 +319,8 @@ public class Fakes : Object {
                 bus.register_object ("/org/bluez/obex/session0", new FakeSession ());
                 bus.register_object (transfer.path, transfer);
                 bus.register_object ("/org/freedesktop/Accounts", new FakeAccounts ());
+                bus.register_object ("/org/freedesktop/portal/desktop", new FakePortal ());
+                own (bus, "org.freedesktop.portal.Desktop");
                 own (bus, "org.bluez");
                 own (bus, "org.bluez.obex");
                 own (bus, "org.freedesktop.Accounts");

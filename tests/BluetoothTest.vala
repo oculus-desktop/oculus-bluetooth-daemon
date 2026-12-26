@@ -1,5 +1,9 @@
 // The Bluetooth agent against stand-in services. The private bus doubles as the system bus, and a plain file stands
 // in for /dev/rfkill.
+//
+// The program's manager lives as long as its process and listens to the settings and the buses all that time, so every
+// case runs in a process of its own, with a home and stand-ins made for it and removed afterwards, on a bus its parent
+// puts up for it and takes down.
 
 private Fakes fakes;
 private BluetoothApp app;
@@ -78,8 +82,101 @@ private bool label_contains (Gtk.Widget root, string text) {
     return false;
 }
 
-private void follows_the_radios () {
+// True in the parent, which only waits for the case to pass in its own process
+private bool ran_apart () {
+    if (Test.subprocess ()) {
+        return false;
+    }
+    Test.trap_subprocess (null, 60 * TimeSpan.SECOND, TestSubprocessFlags.STDERR);
+    Test.trap_assert_passed ();
+    return true;
+}
+
+private void remove_tree (File file) {
+    if (!file.query_exists ()) {
+        return;
+    }
+    try {
+        if (file.query_file_type (FileQueryInfoFlags.NOFOLLOW_SYMLINKS) == FileType.DIRECTORY) {
+            var children = file.enumerate_children (FileAttribute.STANDARD_NAME, FileQueryInfoFlags.NOFOLLOW_SYMLINKS);
+            FileInfo? info;
+            while ((info = children.next_file ()) != null) {
+                remove_tree (file.get_child (info.get_name ()));
+            }
+        }
+        file.delete ();
+    } catch (Error e) {
+        error ("%s", e.message);
+    }
+}
+
+// The stand-ins with nothing in BlueZ yet, a radio file, settings and an application for the windows
+private void set_up_stand_ins (void* fixture) {
+    if (!Test.subprocess ()) {
+        // The case's process finds the bus in its environment. Here, because the helper GTestDBus forks would keep the
+        // case's output open, and the parent waiting for it.
+        assert_true (start_display_and_bus ());
+        return;
+    }
     write_rfkill ();
+    var address = Environment.get_variable ("DBUS_SESSION_BUS_ADDRESS");
+    Environment.set_variable ("DBUS_SYSTEM_BUS_ADDRESS", address, true);
+    fakes = new Fakes (address);
+    settings = new Settings ("io.elementary.desktop.bluetooth");
+    try {
+        windows = new Gtk.Application ("io.elementary.bluetooth.test", ApplicationFlags.NON_UNIQUE);
+        windows.register ();
+    } catch (Error e) {
+        error ("%s", e.message);
+    }
+}
+
+// Also an adapter with a paired phone, and the manager that has read them
+private void set_up_manager (void* fixture) {
+    set_up_stand_ins (fixture);
+    if (!Test.subprocess ()) {
+        return;
+    }
+    settings.set_boolean ("enabled", false);
+    fakes.run (() => {
+        fakes.bluez.add_adapter ();
+        fakes.bluez.add_device ("AA:00:00:00:00:01", "Phone", "phone", true, true);
+    });
+    manager = new Bluetooth.ObjectManager ();
+    wait_for (() => manager.ready && settings.get_boolean ("enabled"));
+}
+
+// Taking a bus down clears the display along with the bus address
+private void stop_bus () {
+    var display = Environment.get_variable ("DISPLAY");
+    var runtime = Environment.get_variable ("XDG_RUNTIME_DIR");
+    test_bus.down ();
+    test_bus = null;
+    if (display != null) {
+        Environment.set_variable ("DISPLAY", display, true);
+    }
+    if (runtime != null) {
+        Environment.set_variable ("XDG_RUNTIME_DIR", runtime, true);
+    }
+}
+
+private void tear_down (void* fixture) {
+    if (Test.subprocess ()) {
+        foreach (var window in Gtk.Window.list_toplevels ()) {
+            ((Gtk.Window) window).destroy ();
+        }
+        // Lets the windows be freed, with what they hold
+        settle ();
+    } else {
+        stop_bus ();
+    }
+    remove_tree (File.new_for_path (home));
+}
+
+private void follows_the_radios (void* fixture) {
+    if (ran_apart ()) {
+        return;
+    }
     var rfkill = new RFKillManager ();
     var seen = "";
     rfkill.device_added.connect ((d) => seen += "+%d".printf ((int) d.device_type));
@@ -102,7 +199,10 @@ private void follows_the_radios () {
     assert_true (written[12] == 2 && written[13] == 3 && written[14] == 1);
 }
 
-private void manager_tracks_adapters_and_devices () {
+private void manager_tracks_adapters_and_devices (void* fixture) {
+    if (ran_apart ()) {
+        return;
+    }
     write_rfkill ();
     settings.set_boolean ("enabled", false);
     fakes.run (() => {
@@ -133,7 +233,10 @@ private void manager_tracks_adapters_and_devices () {
     manager.disconnect (remove_id);
 }
 
-private void switching_bluetooth_off_disconnects_and_blocks () {
+private void switching_bluetooth_off_disconnects_and_blocks (void* fixture) {
+    if (ran_apart ()) {
+        return;
+    }
     var before = rfkill_written ().length;
     settings.set_boolean ("enabled", false);
     wait_for (() => !fakes.bluez.adapter.powered && rfkill_written ().length >= before + 8);
@@ -149,7 +252,10 @@ private void switching_bluetooth_off_disconnects_and_blocks () {
     wait_for (() => manager.get_adapters ().first ().powered);
 }
 
-private void sharing_registers_the_file_agent () {
+private void sharing_registers_the_file_agent (void* fixture) {
+    if (ran_apart ()) {
+        return;
+    }
     wait_for (() => fakes.agents.calls != "");
     fakes.run (() => fakes.agents.calls = "");
     settings.set_boolean ("sharing", false);
@@ -158,7 +264,10 @@ private void sharing_registers_the_file_agent () {
     wait_for (() => fakes.agents.calls == "-+");
 }
 
-private void scan_lists_the_likely_devices_first () {
+private void scan_lists_the_likely_devices_first (void* fixture) {
+    if (ran_apart ()) {
+        return;
+    }
     fakes.run (() => {
         fakes.bluez.add_device ("AA:00:00:00:00:03", null, "audio-card", false, false);
         fakes.bluez.add_device ("AA:00:00:00:00:04", "Zed", "input-keyboard", false, false);
@@ -191,13 +300,22 @@ private void scan_lists_the_likely_devices_first () {
     wait_for (() => row_names (dialog).length == 5);
     fakes.run (() => fakes.bluez.remove_device (extra));
     wait_for (() => row_names (dialog).length == 4);
+    // A nameless one arriving goes after the named ones
+    fakes.run (() => extra = fakes.bluez.add_device ("AA:00:00:00:00:07", null, "audio-card", false, false));
+    wait_for (() => row_names (dialog).length == 5);
+    assert_cmpstr (row_names (dialog)[2], EQ, "Zed");
+    fakes.run (() => fakes.bluez.remove_device (extra));
+    wait_for (() => row_names (dialog).length == 4);
 
     button_labelled (row, "Send").clicked ();
     assert_cmpstr (chosen.address, EQ, "AA:00:00:00:00:01");
     wait_for (() => !manager.check_discovering ());
 }
 
-private void receiving_shows_progress_and_saves_the_file () {
+private void receiving_shows_progress_and_saves_the_file (void* fixture) {
+    if (ran_apart ()) {
+        return;
+    }
     var downloads = Environment.get_user_special_dir (UserDirectory.DOWNLOAD);
     DirUtils.create_with_parents (downloads, 0700);
     var incoming = Path.build_filename (home, "incoming", "photo.jpg");
@@ -249,7 +367,10 @@ private void receiving_shows_progress_and_saves_the_file () {
     dialog.destroy ();
 }
 
-private void rejecting_cancels_the_transfer () {
+private void rejecting_cancels_the_transfer (void* fixture) {
+    if (ran_apart ()) {
+        return;
+    }
     fakes.run (() => fakes.transfer.progress ("queued", 0));
     var dialog = new ReceiverDialog (windows);
     dialog.set_transfer ("Phone", "phone", fakes.transfer.path);
@@ -258,7 +379,10 @@ private void rejecting_cancels_the_transfer () {
     assert_true (fakes.transfer.cancelled);
 }
 
-private void sends_each_file_in_turn () {
+private void sends_each_file_in_turn (void* fixture) {
+    if (ran_apart ()) {
+        return;
+    }
     var first = Path.build_filename (home, "one.txt");
     var second = Path.build_filename (home, "two.txt");
     var files = new Gee.ArrayList<File> ();
@@ -294,7 +418,10 @@ private void sends_each_file_in_turn () {
     dialog.destroy ();
 }
 
-private void a_declined_send_offers_a_retry () {
+private void a_declined_send_offers_a_retry (void* fixture) {
+    if (ran_apart ()) {
+        return;
+    }
     var files = new Gee.ArrayList<File> ();
     files.add (File.new_for_path (Path.build_filename (home, "one.txt")));
     fakes.run (() => {
@@ -319,7 +446,10 @@ private void a_declined_send_offers_a_retry () {
 }
 
 // An error that is not one of obexd's own is shown as it is
-private void a_refused_session_says_why () {
+private void a_refused_session_says_why (void* fixture) {
+    if (ran_apart ()) {
+        return;
+    }
     var files = new Gee.ArrayList<File> ();
     files.add (File.new_for_path (Path.build_filename (home, "one.txt")));
     fakes.run (() => fakes.client.refuse = true);
@@ -335,7 +465,10 @@ private void a_refused_session_says_why () {
 }
 
 // A radio can change before BlueZ has been read. A FIFO stands in for /dev/rfkill, to send the event then.
-private void a_radio_change_before_bluez_is_read_is_left_alone () {
+private void a_radio_change_before_bluez_is_read_is_left_alone (void* fixture) {
+    if (ran_apart ()) {
+        return;
+    }
     var fifo = Path.build_filename (home, "rfkill-fifo");
     assert_cmpint (Posix.mkfifo (fifo, 0600), EQ, 0);
     Environment.set_variable ("BLUETOOTH_DAEMON_RFKILL", fifo, true);
@@ -348,14 +481,20 @@ private void a_radio_change_before_bluez_is_read_is_left_alone () {
     Posix.close (fd);
 }
 
-private void losing_the_adapter_is_noticed () {
+private void losing_the_adapter_is_noticed (void* fixture) {
+    if (ran_apart ()) {
+        return;
+    }
     fakes.run (() => fakes.bluez.remove_adapter ());
     wait_for (() => !manager.has_adapter);
     wait_for (() => !settings.get_boolean ("enabled"));
 }
 
 // The program as a whole: run in the background, offered a file, and told to accept it
-private void the_app_offers_the_contract_and_receives () {
+private void the_app_offers_the_contract_and_receives (void* fixture) {
+    if (ran_apart ()) {
+        return;
+    }
     write_rfkill ();
     fakes.run (() => {
         fakes.bluez.devices.remove_all ();
@@ -364,8 +503,14 @@ private void the_app_offers_the_contract_and_receives () {
         fakes.transfer.progress ("queued", 0);
         fakes.transfer.cancelled = false;
     });
-    // The earlier tests' manager hears of the adapter first, so it does not change the setting under the new one
-    wait_for (() => manager.has_adapter && settings.get_boolean ("enabled"));
+    // A download of the same name but another size is already there, so the offer is still taken
+    var downloads = Path.build_filename (home, "Downloads");
+    DirUtils.create_with_parents (downloads, 0700);
+    try {
+        FileUtils.set_contents (Path.build_filename (downloads, "photo.jpg"), "older");
+    } catch (FileError e) {
+        error ("%s", e.message);
+    }
     var contract = Path.build_filename (home, ".local", "share", "contractor");
     DirUtils.create_with_parents (contract, 0700);
     Environment.set_application_name ("test-bluetooth");
@@ -426,6 +571,10 @@ private void the_app_offers_the_contract_and_receives () {
     assert_true (receiver_seen);
 }
 
+private void add (TestSuite suite, string name, TestFixtureFunc set_up, TestFixtureFunc body) {
+    suite.add (new TestCase (name, set_up, body, tear_down));
+}
+
 public static int main (string[] args) {
     try {
         home = DirUtils.make_tmp ("bluetooth-test-XXXXXX");
@@ -442,41 +591,33 @@ public static int main (string[] args) {
     Environment.set_variable ("XDG_DATA_HOME", Path.build_filename (home, ".local", "share"), true);
     rfkill_path = Path.build_filename (home, "rfkill");
     Environment.set_variable ("BLUETOOTH_DAEMON_RFKILL", rfkill_path, true);
-    write_rfkill ();
-
-    if (!start_display_and_bus ()) {
-        return 77;
-    }
-    Environment.set_variable ("DBUS_SYSTEM_BUS_ADDRESS", test_bus.get_bus_address (), true);
 
     Test.init (ref args);
-    Log.set_always_fatal (LogLevelFlags.LEVEL_ERROR | LogLevelFlags.LEVEL_CRITICAL);
-    fakes = new Fakes (test_bus.get_bus_address ());
-    settings = new Settings ("io.elementary.desktop.bluetooth");
-    try {
-        windows = new Gtk.Application ("io.elementary.bluetooth.test", ApplicationFlags.NON_UNIQUE);
-        windows.register ();
-    } catch (Error e) {
-        error ("%s", e.message);
+    // A first bus before GTK starts its threads: GTestDBus forks a helper at that point and keeps it, and a helper
+    // forked from a threaded process can hang with the test's output open
+    if (!Test.subprocess ()) {
+        if (!start_display_and_bus ()) {
+            remove_tree (File.new_for_path (home));
+            return 77;
+        }
+        stop_bus ();
     }
+    Log.set_always_fatal (LogLevelFlags.LEVEL_ERROR | LogLevelFlags.LEVEL_CRITICAL);
 
-    Test.add_func ("/rfkill/events", follows_the_radios);
-    Test.add_func ("/manager/devices", manager_tracks_adapters_and_devices);
-    Test.add_func ("/manager/power", switching_bluetooth_off_disconnects_and_blocks);
-    Test.add_func ("/manager/sharing", sharing_registers_the_file_agent);
-    Test.add_func ("/scan/order", scan_lists_the_likely_devices_first);
-    Test.add_func ("/receive/saves", receiving_shows_progress_and_saves_the_file);
-    Test.add_func ("/receive/reject", rejecting_cancels_the_transfer);
-    Test.add_func ("/send/queue", sends_each_file_in_turn);
-    Test.add_func ("/send/retry", a_declined_send_offers_a_retry);
-    Test.add_func ("/send/refused", a_refused_session_says_why);
-    Test.add_func ("/later/adapter-gone", losing_the_adapter_is_noticed);
-    // Last: it runs the whole program, which takes over as the default application. GTest runs a suite together, so
-    // these two have suites of their own to stay at the end.
-    Test.add_func ("/app/background", the_app_offers_the_contract_and_receives);
-    // Makes a manager of its own, which the app test must not have to share the settings with
-    Test.add_func ("/starting/radio-change", a_radio_change_before_bluez_is_read_is_left_alone);
-    var result = Test.run ();
-    test_bus.stop ();
-    return result;
+    var suite = new TestSuite ("bluetooth");
+    add (suite, "rfkill-events", set_up_stand_ins, follows_the_radios);
+    add (suite, "manager-devices", set_up_stand_ins, manager_tracks_adapters_and_devices);
+    add (suite, "manager-power", set_up_manager, switching_bluetooth_off_disconnects_and_blocks);
+    add (suite, "manager-sharing", set_up_manager, sharing_registers_the_file_agent);
+    add (suite, "scan-order", set_up_manager, scan_lists_the_likely_devices_first);
+    add (suite, "receive-saves", set_up_stand_ins, receiving_shows_progress_and_saves_the_file);
+    add (suite, "receive-reject", set_up_stand_ins, rejecting_cancels_the_transfer);
+    add (suite, "send-queue", set_up_manager, sends_each_file_in_turn);
+    add (suite, "send-retry", set_up_manager, a_declined_send_offers_a_retry);
+    add (suite, "send-refused", set_up_manager, a_refused_session_says_why);
+    add (suite, "adapter-gone", set_up_manager, losing_the_adapter_is_noticed);
+    add (suite, "radio-change-while-starting", set_up_stand_ins, a_radio_change_before_bluez_is_read_is_left_alone);
+    add (suite, "app-background", set_up_stand_ins, the_app_offers_the_contract_and_receives);
+    TestSuite.get_root ().add_suite ((owned) suite);
+    return Test.run ();
 }
