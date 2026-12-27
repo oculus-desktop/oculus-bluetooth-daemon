@@ -624,6 +624,95 @@ private void the_app_offers_the_contract_and_receives (void* fixture) {
     assert_true (receiver_seen);
 }
 
+// A finished file's window is gone for good: the panel's TransferActive must not bring it back
+private void the_app_forgets_a_finished_receive (void* fixture) {
+    if (ran_apart ()) {
+        return;
+    }
+    write_rfkill ();
+    fakes.run (() => {
+        fakes.bluez.devices.remove_all ();
+        fakes.bluez.add_adapter ();
+        fakes.bluez.add_device ("AA:00:00:00:00:01", "Phone", "phone", true, true);
+        fakes.transfer.progress ("queued", 0);
+        // Nothing to move when it completes
+        fakes.transfer.received = Path.build_filename (home, "received.bin");
+    });
+    try {
+        FileUtils.set_contents (fakes.transfer.received, "new");
+    } catch (FileError e) {
+        error ("%s", e.message);
+    }
+    DirUtils.create_with_parents (Path.build_filename (home, "Downloads"), 0700);
+    DirUtils.create_with_parents (Path.build_filename (home, ".local", "share", "contractor"), 0700);
+    Environment.set_application_name ("test-bluetooth");
+
+    app = new BluetoothApp ();
+    GLib.Application.set_default (app);
+    var step = 0;
+    var finished = false;
+    var deadline = get_monotonic_time () + 20 * TimeSpan.SECOND;
+    Timeout.add (50, () => {
+        if (get_monotonic_time () >= deadline) {
+            error ("stuck at step %d with %u receivers", step, app.bt_receivers.length ());
+        }
+        if (step == 0 && app.agent_obex != null && app.object_manager.get_device ("AA:00:00:00:00:01") != null) {
+            step = 1;
+            Timeout.add (300, () => {
+                app.agent_obex.authorize_push.begin (new ObjectPath (fakes.transfer.path));
+                step = 2;
+                return Source.REMOVE;
+            });
+        } else if (step == 2 && app.has_action ("btaccept")) {
+            app.activate_action ("btaccept", new Variant.string ("Accept"));
+            step = 3;
+        } else if (step == 3 && app.bt_receivers.length () == 1) {
+            fakes.run (() => fakes.transfer.progress ("active", 1000000));
+            step = 4;
+        } else if (step == 4) {
+            try {
+                // Closed during the transfer, it can still be brought back
+                app.agent_obex.transfer_active ("/org/bluez/obex/session0");
+                var window = window_of (typeof (ReceiverDialog));
+                if (window != null && window.hide_on_close) {
+                    window.close ();
+                    assert_cmpuint (app.bt_receivers.length (), EQ, 1);
+                    app.agent_obex.transfer_active ("/org/bluez/obex/session0");
+                    assert_nonnull (window_of (typeof (ReceiverDialog)));
+                    fakes.run (() => fakes.transfer.progress ("complete", 2000000));
+                    step = 5;
+                }
+            } catch (Error e) {
+                error ("%s", e.message);
+            }
+        } else if (step == 5 && app.bt_receivers.length () == 0) {
+            // Another file of the session, whose window is never shown
+            fakes.run (() => fakes.transfer.progress ("queued", 0));
+            app.agent_obex.authorize_push.begin (new ObjectPath (fakes.transfer.path));
+            step = 6;
+        } else if (step == 6 && app.bt_receivers.length () == 1) {
+            fakes.run (() => fakes.transfer.progress ("error", 0));
+            step = 7;
+        } else if (step == 7 && app.bt_receivers.length () == 0) {
+            try {
+                app.agent_obex.transfer_active ("/org/bluez/obex/session0");
+            } catch (Error e) {
+                error ("%s", e.message);
+            }
+            assert_null (window_of (typeof (ReceiverDialog)));
+            finished = true;
+            app.release ();
+            app.quit ();
+            return Source.REMOVE;
+        }
+        return Source.CONTINUE;
+    });
+
+    string[] args = { "io.elementary.bluetooth", "--silent" };
+    assert_cmpint (app.run (args), EQ, 0);
+    assert_true (finished);
+}
+
 private void add (TestSuite suite, string name, TestFixtureFunc set_up, TestFixtureFunc body) {
     suite.add (new TestCase (name, set_up, body, tear_down));
 }
@@ -671,6 +760,7 @@ public static int main (string[] args) {
     add (suite, "send-refused", set_up_manager, a_refused_session_says_why);
     add (suite, "adapter-gone", set_up_manager, losing_the_adapter_is_noticed);
     add (suite, "radio-change-while-starting", set_up_stand_ins, a_radio_change_before_bluez_is_read_is_left_alone);
+    add (suite, "app-receive-finished", set_up_stand_ins, the_app_forgets_a_finished_receive);
     add (suite, "app-background", set_up_stand_ins, the_app_offers_the_contract_and_receives);
     TestSuite.get_root ().add_suite ((owned) suite);
     return Test.run ();

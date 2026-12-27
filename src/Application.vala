@@ -231,14 +231,11 @@ public class BluetoothApp : Gtk.Application {
             return;
         }
 
-        bt_receiver = new ReceiverDialog (this);
-        bt_receivers.append (bt_receiver);
-        ((Gtk.Widget) bt_receiver).destroy.connect (() => {
-            bt_receivers.foreach ((receiver) => {
-                if (receiver.transfer.session == bt_receiver.session) {
-                    bt_receivers.remove_link (bt_receivers.find (receiver));
-                }
-            });
+        var receiver_dialog = new ReceiverDialog (this);
+        bt_receiver = receiver_dialog;
+        bt_receivers.append (receiver_dialog);
+        receiver_dialog.finished.connect (() => {
+            bt_receivers.remove (receiver_dialog);
         });
         Bluetooth.Device device = object_manager.get_device (address);
         var devicename = device.alias;

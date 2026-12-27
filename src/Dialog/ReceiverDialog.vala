@@ -8,6 +8,9 @@
 public class ReceiverDialog : Granite.Dialog {
     public Bluetooth.Obex.Transfer transfer;
 
+    // Its window is gone for good, so it must not be presented again
+    public signal void finished ();
+
     private Gtk.ProgressBar progressbar;
     private Gtk.Label device_label;
     private Gtk.Label directory_label;
@@ -121,6 +124,15 @@ public class ReceiverDialog : Granite.Dialog {
 
             close ();
         });
+
+        // Closed during a transfer it only hides, and can be brought back
+        close_request.connect (() => {
+            if (!hide_on_close) {
+                finished ();
+            }
+
+            return Gdk.EVENT_PROPAGATE;
+        });
     }
 
     public void set_transfer (string devicename, string deviceicon, string objectpath) {
@@ -152,7 +164,7 @@ public class ReceiverDialog : Granite.Dialog {
                     notification.set_title (_("File transfer failed"));
                     notification.set_body (GLib.Markup.printf_escaped (_("%s <b>File:</b> %s not received"), device_label.get_label (), transfer.name));
                     Application.get_default ().send_notification ("io.elementary.bluetooth", notification);
-                    close ();
+                    finish ();
                     break;
                 case "queued":
                     break;
@@ -165,12 +177,18 @@ public class ReceiverDialog : Granite.Dialog {
                     break;
                 case "complete":
                     move_to_folder (path_folder);
-                    close ();
+                    finish ();
                     break;
             }
         } catch (Error e) {
             critical (e.message);
         }
+    }
+
+    // close () does nothing to a window that was never shown, which is how these mostly end
+    private void finish () {
+        finished ();
+        destroy ();
     }
 
     private void move_to_folder (string file) throws GLib.Error {
