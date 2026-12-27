@@ -445,6 +445,59 @@ private void a_declined_send_offers_a_retry (void* fixture) {
     dialog.destroy ();
 }
 
+// Through the program, as a file manager starts it: a failed send that was given up on leaves nothing behind, so
+// sending to the same device again starts over
+private void a_cancelled_retry_leaves_the_device_free (void* fixture) {
+    if (ran_apart ()) {
+        return;
+    }
+    var file = Path.build_filename (home, "one.txt");
+    try {
+        FileUtils.set_contents (file, "one");
+    } catch (FileError e) {
+        error ("%s", e.message);
+    }
+    DirUtils.create_with_parents (Path.build_filename (home, ".local", "share", "contractor"), 0700);
+    Environment.set_application_name ("test-bluetooth");
+    fakes.run (() => {
+        fakes.transfer.progress ("queued", 0);
+        fakes.push.sent.length = 0;
+    });
+
+    app = new BluetoothApp ();
+    GLib.Application.set_default (app);
+    var finished = false;
+    Timeout.add (50, () => {
+        wait_for (() => window_of (typeof (ScanDialog)) != null);
+        var scan = window_of (typeof (ScanDialog));
+        var send = button_labelled (all (scan, typeof (DeviceRow))[0], "Send");
+        send.clicked ();
+        wait_for (() => fakes.push.sent.length == 1 && window_of (typeof (SenderDialog)) != null);
+        var first = window_of (typeof (SenderDialog));
+        settle ();
+
+        fakes.run (() => fakes.transfer.progress ("error", 0));
+        wait_for (() => message () != null);
+        fakes.run (() => fakes.transfer.progress ("queued", 0));
+        message ().response (Gtk.ResponseType.CANCEL);
+        wait_for (() => message () == null);
+
+        send.clicked ();
+        wait_for (() => window_of (typeof (SenderDialog)) != null);
+        assert_true (window_of (typeof (SenderDialog)) != first);
+        wait_for (() => fakes.push.sent.length == 2);
+        assert_cmpuint (app.bt_senders.length (), EQ, 1);
+        finished = true;
+        app.release ();
+        app.quit ();
+        return Source.REMOVE;
+    });
+
+    string[] args = { "io.elementary.bluetooth", "--silent", "-f", file };
+    assert_cmpint (app.run (args), EQ, 0);
+    assert_true (finished);
+}
+
 // An error that is not one of obexd's own is shown as it is
 private void a_refused_session_says_why (void* fixture) {
     if (ran_apart ()) {
@@ -614,6 +667,7 @@ public static int main (string[] args) {
     add (suite, "receive-reject", set_up_stand_ins, rejecting_cancels_the_transfer);
     add (suite, "send-queue", set_up_manager, sends_each_file_in_turn);
     add (suite, "send-retry", set_up_manager, a_declined_send_offers_a_retry);
+    add (suite, "send-after-cancel", set_up_manager, a_cancelled_retry_leaves_the_device_free);
     add (suite, "send-refused", set_up_manager, a_refused_session_says_why);
     add (suite, "adapter-gone", set_up_manager, losing_the_adapter_is_noticed);
     add (suite, "radio-change-while-starting", set_up_stand_ins, a_radio_change_before_bluez_is_read_is_left_alone);

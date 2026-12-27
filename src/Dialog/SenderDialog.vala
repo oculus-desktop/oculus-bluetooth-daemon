@@ -319,7 +319,8 @@ public class SenderDialog : Granite.Dialog {
                         create_session.begin ();
                         present ();
                     } else {
-                        destroy (); //if canceled should destroy the main dialog
+                        // Unlike destroy (), this tells whoever keeps the dialog that it is gone
+                        close ();
                     }
 
                     bt_retry.destroy ();

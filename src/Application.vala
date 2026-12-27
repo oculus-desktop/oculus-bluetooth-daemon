@@ -55,16 +55,13 @@ public class BluetoothApp : Gtk.Application {
 
                 bt_scan.send_file.connect ((device) => {
                     if (!insert_sender (files, device)) {
-                        bt_sender = new SenderDialog (this);
-                        bt_sender.add_files (files, device);
-                        bt_senders.append (bt_sender);
-                        bt_sender.present ();
-                        bt_sender.close_request.connect (() => {
-                            bt_senders.foreach ((sender) => {
-                                if (sender.device == bt_sender.device) {
-                                    bt_senders.remove_link (bt_senders.find (sender));
-                                }
-                            });
+                        var sender_dialog = new SenderDialog (this);
+                        bt_sender = sender_dialog;
+                        sender_dialog.add_files (files, device);
+                        bt_senders.append (sender_dialog);
+                        sender_dialog.present ();
+                        sender_dialog.close_request.connect (() => {
+                            bt_senders.remove (sender_dialog);
                             return Gdk.EVENT_PROPAGATE;
                         });
                     }
