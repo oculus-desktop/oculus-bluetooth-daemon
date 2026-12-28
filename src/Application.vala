@@ -126,16 +126,8 @@ public class BluetoothApp : Gtk.Application {
     protected override void startup () {
         base.startup ();
 
-        var granite_settings = Granite.Settings.get_default ();
-        var gtk_settings = Gtk.Settings.get_default ();
-
-        gtk_settings.gtk_application_prefer_dark_theme =
-            granite_settings.prefers_color_scheme == Granite.Settings.ColorScheme.DARK;
-
-        granite_settings.notify["prefers-color-scheme"].connect (() => {
-            gtk_settings.gtk_application_prefer_dark_theme =
-            granite_settings.prefers_color_scheme == Granite.Settings.ColorScheme.DARK;
-        });
+        // loads Granite's styles and follows the system between light and dark
+        Granite.init ();
     }
 
     private void ensure_object_manager () {
